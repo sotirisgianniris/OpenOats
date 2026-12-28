@@ -1,5 +1,7 @@
 import AppKit
 import AVFoundation
+import Contacts
+import UserNotifications
 import OatsCapture
 import OatsCore
 import SwiftUI
@@ -29,6 +31,28 @@ final class SettingsModel: ObservableObject {
     @Published private(set) var systemAudio: String?
     @Published private(set) var calendarAllowed = CalendarTitles.allowed
     @Published private(set) var calendarDenied = CalendarTitles.denied
+    @Published var contacts = CNContactStore.authorizationStatus(for: .contacts)
+    @Published var alerts = UNAuthorizationStatus.notDetermined
+    @Published var mailAllowed = false
+    @Published var mailError = ""
+    @Published var testingAudio = false
+    var contactsAllowed: Bool {
+        return contacts == .authorized
+    }
+    var notesWritable: Bool {
+        let path = settings.notesFolder.path
+        var directory: ObjCBool = false
+        return FileManager.default.fileExists(atPath: path, isDirectory: &directory) && directory.boolValue && FileManager.default.isWritableFile(atPath: path)
+    }
+    var ready: Bool {
+        mic == .authorized && systemAudio == "" && calendarAllowed && contactsAllowed && alerts == .authorized && mailAllowed && notesWritable
+    }
+    func requestMail() {
+        var error: NSDictionary?
+        let script = NSAppleScript(source: "tell application id \"com.apple.mail\" to count mailboxes")
+        mailAllowed = script?.executeAndReturnError(&error) != nil && error == nil
+        mailError = error?[NSAppleScript.errorMessage] as? String ?? ""
+    }
     private var monitor: Any?
 
     /// Parakeet's languages plus common Whisper ones; "" = the system language.
@@ -69,6 +93,18 @@ final class SettingsModel: ObservableObject {
             self.objectWillChange.send()
             self.store.setAPIKey($0, for: self.settings[keyPath: path])
         }
+    }
+
+    var usesGemini: Bool { settings.notes.type == .gemini }
+
+    var meetingGemini: GeminiNotes? {
+        guard usesGemini else { return nil }
+        return store.notesBackend(settings.notes) as? GeminiNotes
+    }
+
+    func writingBackend() async -> any NotesBackend {
+        if let meetingGemini { return meetingGemini }
+        return await LocalMeetingChat.available() ? LocalMeetingChat.backend : PrivateModel()
     }
 
     func testNotes() {
@@ -144,6 +180,9 @@ final class SettingsModel: ObservableObject {
 
     /// Calendar access can change in System Settings at any time; re-read it whenever a view shows it.
     func refreshCalendarAccess() {
+        mic = AVCaptureDevice.authorizationStatus(for: .audio)
+        contacts = CNContactStore.authorizationStatus(for: .contacts)
+        Task { alerts = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus }
         calendarAllowed = CalendarTitles.allowed
         calendarDenied = CalendarTitles.denied
     }
@@ -156,6 +195,7 @@ final class SettingsModel: ObservableObject {
 
     /// No preflight API: a short capture makes macOS ask. `stop()` waits while the prompt is up, so off the main thread.
     func requestSystemAudio() {
+        guard !testingAudio else { return }; testingAudio = true
         systemAudio = nil
         Task.detached {
             let source = LiveCapture { _ in }
@@ -163,7 +203,7 @@ final class SettingsModel: ObservableObject {
             do { try source.start { _ in } } catch { problem = error.localizedDescription }
             try? await Task.sleep(for: .seconds(1))
             source.stop()
-            await MainActor.run { self.systemAudio = problem }
+            await MainActor.run { self.systemAudio = problem; self.testingAudio = false }
         }
     }
 }

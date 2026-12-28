@@ -4,10 +4,10 @@ import OatsCore
 
 /// Use the installed local weights only. The tags lookup never pulls a model.
 enum LocalMeetingChat {
-    static let model = "gemma4:12b"
+    static let model = "qwen3.5:9b"
     static let address = "http://127.0.0.1:11434"
     static var backend: OpenAICompatibleNotes {
-        OpenAICompatibleNotes(.init(type: .openAICompatible, address: address, model: model, apiKey: nil, contextTokens: 16384))
+        OpenAICompatibleNotes(.init(type: .openAICompatible, address: address, model: model, apiKey: nil, contextTokens: 32768))
     }
 
     static func available() async -> Bool {
@@ -24,6 +24,7 @@ enum LocalMeetingChat {
     struct Message: Codable {
         let role: String
         var content: String
+        var thinking: String? = nil
         var tool_calls: [Call]? = nil
         var tool_name: String? = nil
     }
@@ -48,7 +49,7 @@ enum LocalMeetingChat {
     }
 
     @available(macOS 26, *)
-    @MainActor static func answer(messages: [Message], tools: [(String, String, GenerationSchema)],
+    @MainActor static func answer(messages: [Message], thinking: Bool, tools: [(String, String, GenerationSchema)],
                                   run: (String, GeneratedContent) async throws -> String,
                                   update: (String) -> Void) async throws -> String {
         struct Chunk: Decodable { let message: Message?; let done: Bool?; let error: String? }
@@ -64,16 +65,17 @@ enum LocalMeetingChat {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.httpBody = try JSONSerialization.data(withJSONObject: [
                 "model": model, "messages": try JSONSerialization.jsonObject(with: encoder.encode(conversation)),
-                "tools": definitions, "stream": true, "think": false, "options": ["num_ctx": 16384, "temperature": 0.2]
+                "tools": definitions, "stream": true, "keep_alive": "1m", "think": thinking, "options": ["num_ctx": 32768, "temperature": 0.2]
             ])
             let (bytes, response) = try await URLSession.shared.bytes(for: request)
             guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw WorkspaceError("The local Ollama model could not start.") }
-            var content = "", calls: [Call] = []
+            var content = "", reasoning = "", calls: [Call] = []
             var finished = false
             for try await line in bytes.lines where !line.isEmpty {
                 let chunk = try JSONDecoder().decode(Chunk.self, from: Data(line.utf8))
                 if let error = chunk.error { throw WorkspaceError(error) }
                 if let message = chunk.message {
+                    reasoning += message.thinking ?? ""
                     calls += message.tool_calls ?? []
                     if !message.content.isEmpty { content += message.content; update(content) }
                 }
@@ -84,7 +86,7 @@ enum LocalMeetingChat {
                 guard !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw NotesError.empty }
                 return content
             }
-            conversation.append(.init(role: "assistant", content: content, tool_calls: calls))
+            conversation.append(.init(role: "assistant", content: content, thinking: reasoning.isEmpty ? nil : reasoning, tool_calls: calls))
             update("")
             for call in calls {
                 let args = try GeneratedContent(json: String(decoding: encoder.encode(call.function.arguments), as: UTF8.self))

@@ -34,7 +34,7 @@
     <key>LSMinimumSystemVersion</key>
     <string>14.2</string>
     <key>NSAppleEventsUsageDescription</key>
-    <string>Find messages exchanged with a meeting participant in Apple Mail.</string>
+    <string>Find messages exchanged with meeting participants and email your post-call action items through Apple Mail.</string>
     <key>NSMicrophoneUsageDescription</key>
     <string>OpenOats needs microphone access to record your side of a meeting.</string>
     <key>NSAudioCaptureUsageDescription</key>

@@ -4,7 +4,7 @@ import Testing
 
 /// Seam 3: the Gemini `generateContent` Notes backend's wire contract against stubbed HTTP.
 @Suite struct GeminiNotesTests {
-    func backend(_ stub: StubHTTP, address: String? = nil, model: String? = "gemini-3-flash-preview", key: String? = "g-test") -> GeminiNotes {
+    func backend(_ stub: StubHTTP, address: String? = nil, model: String? = nil, key: String? = "g-test") -> GeminiNotes {
         var backend = GeminiNotes(BackendSetup(type: .gemini, address: address ?? stub.base, model: model,
                                                apiKey: key, contextTokens: 128_000), session: stub.session)
         backend.client.sleep = { _ in }
@@ -29,7 +29,7 @@ import Testing
         let request = try #require(stub.requests.first)
         #expect(stub.requests.count == 1)
         #expect(request.httpMethod == "POST")
-        #expect(request.url?.absoluteString == "\(stub.base)/models/gemini-3-flash-preview:generateContent")
+        #expect(request.url?.absoluteString == "\(stub.base)/models/gemini-helium:generateContent")
         #expect(request.value(forHTTPHeaderField: "x-goog-api-key") == "g-test")
         #expect(request.url?.query == nil, "key never in the URL")
         let sent = body(request)
@@ -38,7 +38,7 @@ import Testing
         let contents = try #require(sent["contents"] as? [[String: Any]])
         #expect(contents.count == 1 && contents[0]["role"] as? String == "user")
         #expect(contents[0]["parts"] as? [[String: String]] == [["text": "[00:00:01] You: hello"]])
-        #expect(backend(stub).name == "gemini:gemini-3-flash-preview")
+        #expect(backend(stub).name == "gemini:gemini-helium")
     }
 
     @Test(arguments: ["", "/"])
@@ -71,9 +71,50 @@ import Testing
         await #expect(throws: NotesError.self) { try await backend(thoughtsOnly).complete(system: "s", user: "u") }
     }
 
+    @Test func chatReturnsToolResultsWithIDAndUnmodifiedSignature() async throws {
+        let stub = StubHTTP { _, attempt in
+            if attempt == 1 {
+                return Self.reply([["functionCall": ["name": "findMeetings", "args": ["query": "kite"], "id": "call-1"],
+                                    "thoughtSignature": "opaque"]])
+            }
+            return Self.reply([["text": "Tuesday."]])
+        }
+        let schema = Data(#"{"type":"object","properties":{"query":{"type":"string"}},"x-order":["query"]}"#.utf8)
+        let answer = try await backend(stub).answer(system: "Search", user: "Launch date?", tools: [
+            ("findMeetings", "Search meetings", schema)
+        ]) { name, args in
+            #expect(name == "findMeetings")
+            let decoded = try JSONDecoder().decode([String: String].self, from: Data(args.utf8))
+            #expect(decoded == ["query": "kite"])
+            return "Launch on Tuesday"
+        }
+        #expect(answer == "Tuesday.")
+        #expect(stub.requests.count == 2)
+        let sent = body(try #require(stub.requests.last))
+        let contents = try #require(sent["contents"] as? [[String: Any]])
+        try #require(contents.count == 3)
+        let modelParts = try #require(contents[1]["parts"] as? [[String: Any]])
+        #expect(modelParts.first?["thoughtSignature"] as? String == "opaque")
+        let replies = try #require(contents[2]["parts"] as? [[String: Any]])
+        let result = try #require(replies.first?["functionResponse"] as? [String: Any])
+        #expect(result["id"] as? String == "call-1")
+        #expect(result["response"] as? [String:String] == ["result": "Launch on Tuesday"])
+    }
+
+    @Test func chatRejectsUnlistedTools() async throws {
+        let stub = StubHTTP { _, _ in Self.reply([["functionCall": ["name": "sendEmail", "args": [:]]]]) }
+        await #expect(throws: CloudError.badResponse(backend: "Gemini")) {
+            try await backend(stub).answer(system: "s", user: "u", tools: [("findMeetings", "Search", Data("{}".utf8))]) { _, _ in
+                Issue.record("Unexpected tool execution")
+                return ""
+            }
+        }
+        #expect(stub.requests.count == 1)
+    }
+
     @Test func builtInMakersBuildGeminiFromItsPreset() throws {
         let preset = try #require(Preset<NotesBackendType>.all.first { $0.type == .gemini })
         let setup = BackendSetup(type: preset.type, address: preset.address, model: preset.model, apiKey: "k", contextTokens: 0)
-        #expect(BackendMakers.builtIn.notes[.gemini]?(setup).name == "gemini:gemini-3-flash-preview")
+        #expect(BackendMakers.builtIn.notes[.gemini]?(setup).name == "gemini:gemini-helium")
     }
 }

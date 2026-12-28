@@ -125,7 +125,7 @@ struct RelatedMail: View {
                         if !eventID.isEmpty { Button("Unlink") { selectEvent(""); choosingEvent = false } }
                         Spacer(); Button("Cancel") { choosingEvent = false }.keyboardShortcut(.cancelAction)
                     }
-                }.padding(20).frame(width: 420, height: 360).background(Theme.canvas)
+                }.padding(20).resizableDialog(minimum: CGSize(width: 350, height: 250), ideal: CGSize(width: 420, height: 360)).background(Theme.canvas)
             }
         } else {
             CalendarConnectButton {

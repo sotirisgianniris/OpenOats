@@ -25,6 +25,7 @@ struct MeetingsWindow: View {
     @State private var settingsPage = PreferencePage.general
     @State private var homeSection = "Ask"
     @State private var editingTypes = false
+    @State private var newTagTarget: MeetingEntry?
     @State private var creatingFolder = false
     @State private var folderName = ""
 
@@ -38,12 +39,8 @@ struct MeetingsWindow: View {
     private func folderLabel(_ url: URL) -> String {
         String(url.path.dropFirst(notesFolder.path.count + 1))
     }
-    @Namespace private var navigationMotion
     @ViewBuilder private func highlight(_ active: Bool) -> some View {
-        if active {
-            if Theme.reduceMotion { RoundedRectangle(cornerRadius:6).fill(Theme.raised) }
-            else { RoundedRectangle(cornerRadius:6).fill(Theme.raised).matchedGeometryEffect(id:"destination",in:navigationMotion) }
-        }
+        if active { RoundedRectangle(cornerRadius: 6).fill(Theme.raised) }
     }
 
     private func folderButton(_ destination: URL?, name: String) -> some View {
@@ -87,13 +84,33 @@ struct MeetingsWindow: View {
     private var navigation: some View {
         VStack(alignment: .leading, spacing: 3) {
             HStack(spacing:8) { OatMark(size:23); Text("OpenOats").font(.system(size:15,weight:.semibold)).tracking(-0.4) }
-                .padding(.horizontal,6).padding(.bottom,19)
-            ForEach(["Ask", "People", "Meeting prep", "Action items"], id: \.self) { section in
+                .padding(.horizontal,6).padding(.bottom,12)
+            Button(action: model.toggleRecording) {
+                HStack(spacing: 8) {
+                    Image(systemName: model.recorder == nil ? "record.circle" : "stop.circle.fill")
+                        .foregroundStyle(Theme.recording)
+                    Text(model.recorder == nil ? "Record meeting" : "Stop recording").lineLimit(1)
+                        .font(Theme.uiStrong)
+                    Spacer(minLength: 0)
+                    if let start = model.startedAt {
+                        Text(start, style: .timer).font(Theme.caption).monospacedDigit()
+                            .foregroundStyle(Theme.ink2).fixedSize()
+                    }
+                }
+                .padding(.horizontal, 9)
+                .frame(height: 32)
+                .background(Theme.raised, in: RoundedRectangle(cornerRadius: 7))
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(CompactPressStyle())
+            .accessibilityIdentifier("workspace.record")
+            .padding(.bottom, 8)
+            ForEach(["Ask", "People", "Action items"], id: \.self) { section in
                 Button {
                     homeSection = section
                     home = true
                 } label: {
-                    Label(section == "Ask" ? "Home" : section, systemImage: ["Ask":"house", "People":"person.2", "Meeting prep":"calendar", "Action items":"checklist"][section]!)
+                    Label(section == "Ask" ? "Home" : section, systemImage: ["Ask":"house", "People":"person.2", "Action items":"checklist"][section]!)
                         .frame(maxWidth:.infinity, alignment:.leading).padding(.horizontal,6).frame(height:30)
                         .background { highlight(home && section == homeSection) }.contentShape(Rectangle())
                 }.buttonStyle(.plain)
@@ -118,15 +135,25 @@ struct MeetingsWindow: View {
             .buttonStyle(.plain).foregroundStyle(Theme.ink2).font(Theme.meta)
             Spacer()
             Menu {
-                Button("Manage meeting types…") { editingTypes = true }
-                Toggle("Auto-assign meeting type", isOn: Binding(get: { autoAssign }, set: {
+                Button("Manage tags…") { editingTypes = true }
+                Toggle("Auto-assign meeting tag", isOn: Binding(get: { autoAssign }, set: {
                     autoAssign = $0
                     model.settings.defaults.set($0, forKey:"autoType")
                 }))
             } label: { Image(systemName:"slider.horizontal.3") }
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("Library options")
             }.padding(.horizontal,6).padding(.vertical,8)
-        }.padding(12).padding(.top, 36).frame(width: 202)
+        }.font(Theme.ui).padding(10).padding(.top, 32).frame(width: navigationWidth)
+    }
+    @AppStorage("workspace.sidebar.visible") private var sidebarVisible = true
+    @Environment(\.accessibilityReduceMotion) private var reduceSidebarMotion
+    @AppStorage("workspace.navigation.width") private var preferredWidth = 190.0
+    @State private var windowWidth: CGFloat = 1100
+    private var navigationLimits: ClosedRange<Double> { 166...max(190, min(480, windowWidth - 640)) }
+    private var navigationWidth: CGFloat { min(navigationLimits.upperBound, max(166, preferredWidth)) }
+    @State private var sidebarPeeking = false
+    private var sidebarAnimation: Animation? {
+        reduceSidebarMotion ? nil : .timingCurve(0.22, 0.72, 0.18, 1, duration: 0.2)
     }
     @State private var autoAssign = false
     private var notesFolder: URL { model.settings.load().notesFolder }
@@ -134,11 +161,10 @@ struct MeetingsWindow: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            navigation
-                .animation(Theme.navigationSpring,value:home)
-                .animation(Theme.navigationSpring,value:homeSection)
-                .animation(Theme.navigationSpring,value:folder)
-            Divider()
+            Color.clear
+                .frame(width: sidebarVisible ? navigationWidth : 0)
+                .animation(sidebarAnimation, value: sidebarVisible)
+                .accessibilityHidden(true)
             ZStack {
                 if home && homeSection == "Settings" {
                     SettingsView(model:.shared,page:$settingsPage).transition(Theme.pageTransition)
@@ -148,18 +174,55 @@ struct MeetingsWindow: View {
                     }.transition(Theme.pageTransition)
                 } else {
                     HSplitView {
-                        sidebar.frame(minWidth:235,idealWidth:285,maxWidth:420).background(Theme.canvas)
-                        detail.frame(maxWidth:.infinity,maxHeight:.infinity).background(Theme.canvas)
+                        sidebar.frame(minWidth:210,idealWidth:285,maxWidth:600).background(Theme.canvas)
+                        detail.frame(minWidth:420,maxWidth:.infinity,maxHeight:.infinity).background(Theme.canvas)
                     }.transition(Theme.pageTransition)
                 }
             }
+            .background(Theme.canvas)
             .animation(Theme.navigationSpring,value:home)
             .animation(Theme.navigationSpring,value:home && homeSection == "Settings")
         }
+        .overlay(alignment: .leading) {
+            let revealed = sidebarVisible || sidebarPeeking
+            Color.clear
+                .frame(width: revealed ? navigationWidth : 8)
+                .overlay(alignment: .leading) {
+                    navigation.frame(maxHeight: .infinity)
+                        .background { SidebarSurface() }
+                        .background(sidebarPeeking && !sidebarVisible ? Theme.sidebar : .clear)
+                        .overlay(alignment: .trailing) {
+                            if sidebarVisible {
+                                PanelDivider(width: $preferredWidth, limits: navigationLimits, standard: 190, label: "Navigation width")
+                            } else { Theme.line.frame(width: 1) }
+                        }
+                        .offset(x: revealed ? 0 : -navigationWidth)
+                        .animation(sidebarAnimation, value: revealed)
+                        .allowsHitTesting(revealed)
+                        .accessibilityHidden(!revealed)
+                }
+                .contentShape(Rectangle())
+                .onHover { inside in
+                    if !sidebarVisible { sidebarPeeking = inside }
+                }
+        }
         .font(Theme.ui).foregroundStyle(Theme.ink).tint(Theme.accent)
-        .background(Theme.sidebar)
+        .overlay(alignment: .topLeading) {
+            let action = sidebarVisible ? "Hide sidebar" : "Show sidebar"
+            Button { sidebarPeeking = false; sidebarVisible.toggle() } label: {
+                Label(action, systemImage: "sidebar.left")
+                    .labelStyle(.iconOnly)
+            }
+            .buttonStyle(QuietButtonStyle(square: true))
+            .keyboardShortcut("s", modifiers: [.control, .command])
+            .help(action + " (⌃⌘S)")
+            .accessibilityLabel(action)
+            .padding(.leading, 78)
+            .padding(.top, 2)
+        }
         .ignoresSafeArea()
-        .frame(minWidth: 900, minHeight: 440)
+        .frame(minWidth: 840, minHeight: 440)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { windowWidth = $0 }
         .overlay { if dropping { DropTarget().transition(Theme.reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.98))) } }
         .dropDestination(for: URL.self) { urls, _ in importAudio(urls) } isTargeted: { targeted in
             withAnimation(Theme.snappy) { dropping = targeted }
@@ -196,10 +259,13 @@ struct MeetingsWindow: View {
             refresh()
         }
         .sheet(isPresented: $editingTypes) {
-            TypeEditor(types: types) { updated in
-                model.settings.defaults.set(try? JSONEncoder().encode(updated), forKey: "libraryTypes")
-                if !updated.contains(where: { $0.id == filter }) { filter = "" }
-                types = updated
+            TypeEditor(types: types, entries: entries) { updated in
+                try saveTags(updated)
+            }
+        }
+        .sheet(item: $newTagTarget) { entry in
+            TypeEditor(types: types, entries: [], creating: true) { updated in
+                try saveTags(updated, target: entry)
             }
         }
         .alert("New folder", isPresented: $creatingFolder) {
@@ -248,7 +314,7 @@ struct MeetingsWindow: View {
                         .buttonStyle(.plain).keyboardShortcut("f").accessibilityLabel("Focus search")
                 }
                 Menu {
-                    Button("All types") { filter = "" }
+                    Button("All tags") { filter = "" }
                     ForEach(types) { item in Button(item.name) { filter = item.id } }
                 } label: { Image(systemName: filter.isEmpty ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill") }
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("Filter by meeting type")
@@ -260,7 +326,7 @@ struct MeetingsWindow: View {
                         Text(activeType.name)
                         Image(systemName:"xmark").imageScale(.small)
                     }.font(Theme.meta).padding(.horizontal,9).padding(.vertical,4).background(Theme.raised,in:Capsule())
-                }.buttonStyle(.plain).padding(.horizontal,12).padding(.bottom,6).help("Clear type filter")
+                }.buttonStyle(.plain).padding(.horizontal,12).padding(.bottom,6).help("Clear tag filter")
             }
             ScrollViewReader { proxy in
                 ScrollView {
@@ -340,6 +406,7 @@ struct MeetingsWindow: View {
         } else if let entry = selected {
             MeetingDetail(
                 types: types, assign: { id in perform { if let file = entry.meetingFile { try Library.setType(id, file: file, folder: entry.folder) } } },
+                addTag: { newTagTarget = entry }, manageTags: { editingTypes = true },
                 entry: entry, recording: model.recorder?.folder.id == entry.id, renaming: renaming == entry.id,
                 rename: { title in
                     guard renaming == entry.id else { return }
@@ -379,6 +446,12 @@ struct MeetingsWindow: View {
         guard !entry.isBusy else { return }
         model.selection = entry.id
         renaming = entry.id
+    }
+
+    private func saveTags(_ updated: [LibraryType], target: MeetingEntry? = nil) throws {
+        defer { refresh() }
+        try model.settings.saveTags(updated, original: types, entries: entries, target: target)
+        if target != nil || !updated.contains(where: { $0.id == filter }) { filter = "" }
     }
 
     private func refresh() {
@@ -513,6 +586,8 @@ extension MeetingEntry.State {
 struct MeetingDetail<Actions: View>: View {
     let types: [LibraryType]
     let assign: (String) -> Void
+    let addTag: () -> Void
+    let manageTags: () -> Void
     let entry: MeetingEntry
     let recording: Bool
     let renaming: Bool
@@ -582,14 +657,29 @@ struct MeetingDetail<Actions: View>: View {
             }
             if entry.meetingFile != nil {
                 let item = types.first { $0.id == entry.typeID }
-                MeetingProperty(name: "Type", icon: "tag") {
+                MeetingProperty(name: "Tag", icon: "tag") {
                     Menu {
-                    ForEach(types) { option in Button(option.name) { assign(option.id) } }
-                    Divider()
-                    Button("Clear type") { assign("") }
-                } label: {
-                    HStack { Circle().fill(item?.tint ?? .secondary).frame(width: 7, height: 7); Text(item?.name ?? "Meeting type") }
-                }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().disabled(entry.isBusy)
+                        ForEach(types) { option in
+                            Button {
+                                assign(option.id)
+                            } label: {
+                                if item?.id == option.id { Label(option.name, systemImage: "checkmark") }
+                                else { Text(option.name) }
+                            }
+                        }
+                        if item != nil {
+                            Button("Remove from this meeting") { assign("") }
+                        }
+                        Divider()
+                        Button("New tag…", systemImage: "plus", action: addTag)
+                        Button("Manage tags…", systemImage: "tag", action: manageTags)
+                    } label: {
+                        HStack {
+                            if let item { Circle().fill(item.tint).frame(width: 8, height: 8) }
+                            Text(item?.name ?? "Add tag")
+                            Image(systemName: "chevron.down").font(.caption2)
+                        }
+                    }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().disabled(entry.isBusy)
                 }.padding(.top, 6)
             }
         }
@@ -763,4 +853,35 @@ struct DropTarget: View {
         .allowsHitTesting(false)
         .accessibilityElement(children: .combine)
     }
+}
+
+private struct SidebarSurface: View {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    var body: some View {
+        if reduceTransparency {
+            Theme.sidebar
+        } else {
+            ZStack {
+                SidebarBackdrop()
+                if #available(macOS 26, *) {
+                    Color.clear.glassEffect(.clear, in: Rectangle())
+                }
+            }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+        }
+    }
+}
+
+private struct SidebarBackdrop: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let view = NSVisualEffectView()
+        view.material = .sidebar
+        view.blendingMode = .behindWindow
+        view.state = .followsWindowActiveState
+        return view
+    }
+
+    func updateNSView(_ view: NSVisualEffectView, context: Context) {}
 }

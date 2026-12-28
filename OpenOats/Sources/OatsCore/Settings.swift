@@ -138,6 +138,6 @@ public struct SettingsStore: @unchecked Sendable {
         let address = config.address ?? preset?.address
         let model = config.model.flatMap { $0.isEmpty ? nil : $0 } ?? preset?.model
         return BackendSetup(type: config.type, address: address, model: model, apiKey: apiKey(for: config),
-                            contextTokens: BackendSetup<K>.contextTokens(address))
+                            contextTokens: model == "qwen3.5:9b" && BackendSetup<K>.isLocal(address) ? 32768 : BackendSetup<K>.contextTokens(address))
     }
 }

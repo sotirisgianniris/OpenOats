@@ -25,6 +25,7 @@ enum Theme {
             return NSColor(srgbRed:CGFloat(hex >> 16)/255,green:CGFloat((hex >> 8) & 255)/255,blue:CGFloat(hex & 255)/255,alpha:highContrast ? min(1,alpha*1.6) : alpha)
         })
     }
+    static let quote = adaptive(0x126b56, 0x7adac0)
     static let them = tone((222, 42, 42), (222, 75, 77), hc: ((222, 50, 32), (222, 80, 85)))
     static let recording = tone((4, 72, 42), (4, 85, 70), hc: ((4, 80, 34), (4, 90, 78)))
     static let attention = tone((30, 90, 30), (38, 90, 62), hc: ((30, 95, 24), (38, 95, 72)))
@@ -142,12 +143,14 @@ struct PillButtonStyle: ButtonStyle {
 /// A full-width menu row or a square icon button: a quiet wash on hover, deeper when pressed.
 struct QuietButtonStyle: ButtonStyle {
     var square = false
+    var height: CGFloat? = 28
 
-    func makeBody(configuration: Configuration) -> some View { Quiet(configuration: configuration, square: square) }
+    func makeBody(configuration: Configuration) -> some View { Quiet(configuration: configuration, square: square, height: height) }
 
     private struct Quiet: View {
         let configuration: ButtonStyleConfiguration
         let square: Bool
+        let height: CGFloat?
         @Environment(\.isEnabled) private var enabled
         @State private var hover = false
 
@@ -156,7 +159,7 @@ struct QuietButtonStyle: ButtonStyle {
                 .font(Theme.ui)
                 .foregroundStyle(Theme.ink)
                 .padding(.horizontal, square ? 0 : Theme.s2)
-                .frame(width: square ? 28 : nil, height: 28)
+                .frame(width: square ? 28 : nil, height: height)
                 .frame(maxWidth: square ? nil : .infinity, alignment: .leading)
                 .background(RoundedRectangle(cornerRadius: Theme.r1, style: .continuous)
                     .fill(Theme.ink.opacity(configuration.isPressed ? 0.1 : hover ? 0.06 : 0)))
@@ -199,5 +202,21 @@ struct CalendarConnectButton: View {
         .buttonStyle(CompactPressStyle())
         .onHover { hovering = $0 }
         .help("Allow OpenOats to show your calendar events")
+    }
+}
+
+/// Fixed stipple that stays still during scrolling and redraws.
+enum SurfaceGrain {
+    static func draw(in context: GraphicsContext, size: CGSize, color: Color, pitch: Int = 6) {
+        var dots = Path()
+        for y in stride(from: 0, to: Int(size.height), by: pitch) {
+            for x in stride(from: 0, to: Int(size.width), by: pitch) {
+                let seed = (x * 73 + y * 137 + x * y) % 97
+                dots.addEllipse(in: CGRect(x: CGFloat(x) + CGFloat(seed % pitch),
+                                           y: CGFloat(y) + CGFloat((seed / pitch) % pitch),
+                                           width: 1, height: 1))
+            }
+        }
+        context.fill(dots, with: .color(color))
     }
 }

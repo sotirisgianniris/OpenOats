@@ -28,11 +28,11 @@ struct MeetingFileView: View {
     @ViewBuilder private func view(_ block: Block, first: Bool) -> some View {
         switch block {
         case let .heading(level, text):
-            Text(Self.inline(text))
+            Text(ReadingProse.format(text))
                 .font(level <= 2 ? Theme.heading : Theme.uiStrong).foregroundStyle(Theme.ink)
                 .padding(.top, first ? 0 : level <= 2 ? Theme.s6 : Theme.s5).padding(.bottom, Theme.s2)
         case let .paragraph(text):
-            Text(Self.inline(text)).font(Theme.reading).foregroundStyle(Theme.ink).lineSpacing(5).padding(.vertical, Theme.s2)
+            Text(ReadingProse.format(text)).font(Theme.reading).foregroundStyle(Theme.ink).lineSpacing(5).padding(.vertical, Theme.s2)
         case let .item(depth, marker, text, fields):
             HStack(alignment: .firstTextBaseline, spacing: Theme.s3) {
                 switch marker {
@@ -44,7 +44,7 @@ struct MeetingFileView: View {
                         .accessibilityLabel(done ? "Done" : "To do")
                 }
                 VStack(alignment: .leading, spacing: Theme.s1 + 2) {
-                    Text(Self.inline(text)).foregroundStyle(Theme.ink).lineSpacing(5)
+                    Text(ReadingProse.format(text)).foregroundStyle(Theme.ink).lineSpacing(5)
                     if !fields.isEmpty {
                         HStack(spacing: Theme.s1 + 2) {
                             ForEach(fields, id: \.self) { field in

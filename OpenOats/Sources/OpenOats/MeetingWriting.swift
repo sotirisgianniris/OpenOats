@@ -18,6 +18,7 @@ struct PrivateModel: NotesBackend {
 struct MeetingWriting: View {
     let entry: MeetingEntry
     let recipients: [String]
+    @ObservedObject private var ai = SettingsModel.shared
     @Environment(\.dismiss) private var dismiss
     @State private var to = ""
     @State private var subject = ""
@@ -32,7 +33,7 @@ struct MeetingWriting: View {
             HStack { Text(entry.title).font(Theme.heading); Spacer(); Button("Done") { dismiss() } }
             Picker("Writing", selection: $draft) {
                 Text("Follow-up email").tag(true)
-                Text("Private summary").tag(false)
+                Text(ai.usesGemini ? "Summary" : "Private summary").tag(false)
             }.pickerStyle(.segmented)
             if draft {
                 TextField("Recipients, separated by commas", text: $to)
@@ -40,7 +41,7 @@ struct MeetingWriting: View {
             }
             TextEditor(text: draft ? $bodyText : $summary).font(Theme.ui)
             HStack {
-                Button(draft ? "Draft on this Mac" : "Summarize on this Mac") { generate() }
+                Button((draft ? "Draft" : "Summarize") + (ai.usesGemini ? " with Gemini" : " on this Mac")) { generate() }
                     .disabled(busy)
                 if busy { ProgressView().controlSize(.small) }
                 Spacer()
@@ -49,7 +50,7 @@ struct MeetingWriting: View {
                 }
             }
             if !status.isEmpty { Text(status).font(Theme.meta).foregroundStyle(Theme.ink2) }
-        }.padding(20).frame(width: 600, height: 440).background(Theme.canvas)
+        }.padding(20).resizableDialog(minimum: CGSize(width: 450, height: 320), ideal: CGSize(width: 600, height: 440)).background(Theme.canvas)
         .onAppear {
             let saved = UserDefaults.standard.dictionary(forKey: key) as? [String:String] ?? [:]
             to = saved["to"] ?? recipients.joined(separator: ", ")
@@ -71,9 +72,13 @@ struct MeetingWriting: View {
             do {
                 guard let file = entry.meetingFile else { throw WorkspaceError("Meeting file unavailable.") }
                 let text = try String(contentsOf: file, encoding: .utf8)
-                let notes = try await NotesWriter.write(text, transcript:true, system:NotesWriter.defaultPrompt, PrivateModel())
+                let backend = await ai.writingBackend()
+                let source = text.range(of: "(?m)^## Transcript[ \t]*$", options: [.regularExpression], range: nil, locale: nil)
+                let notes = try await NotesWriter.write(source.map { String(text[$0.upperBound...]) } ?? text,
+                                                        transcript: true, system: NotesWriter.defaultPrompt, backend)
                 if writingEmail {
-                    let result = try await PrivateModel().complete(system:"Write only a concise follow-up email body based on these notes. Include agreed next steps. Never invent commitments.", user:notes)
+                    let writer: any NotesBackend = backend is GeminiNotes ? backend : PrivateModel()
+                    let result = try await writer.complete(system:"Write only a concise follow-up email body based on these notes. Include agreed next steps. Never invent commitments.", user:notes)
                     guard bodyText == previous else { throw WorkspaceError("Your edits were preserved. Generate again when ready.") }
                     bodyText = result
                 } else {

@@ -4,6 +4,7 @@ import SwiftUI
 
 /// The menu bar panel: Start/Stop, elapsed time and level meters while recording, the Processing queue.
 struct MenuView: View {
+    @AppStorage("workspace.menu.width") private var menuWidth = 300.0
     @ObservedObject var model: AppModel
     @Environment(\.dismiss) private var dismiss
     /// The panel is key exactly while it is open (it closes when it loses focus); `onDisappear` doesn't fire on close.
@@ -46,7 +47,10 @@ struct MenuView: View {
             }
             .padding(Theme.s1 + 2)
         }
-        .frame(width: 300)
+        .frame(width: menuWidth)
+        .overlay(alignment: .trailing) {
+            PanelDivider(width: $menuWidth, limits: 280...560, standard: 300, label: "Recording panel width")
+        }
         .background(Theme.sidebar)
         .animation(Theme.gentle, value: model.recorder == nil)
         .animation(Theme.gentle, value: model.queue.map(\.id))
@@ -280,7 +284,12 @@ struct OatMark: View {
 
     var body: some View {
         RoundedRectangle(cornerRadius: size * 0.225, style: .continuous)
-            .fill(.black)
+            .fill(LinearGradient(colors: [Color(white: 0.22), .black], startPoint: .topLeading, endPoint: .bottomTrailing))
+            .overlay {
+                Canvas { context, bounds in
+                    SurfaceGrain.draw(in: context, size: bounds, color: .white.opacity(0.26), pitch: 3)
+                }.clipShape(RoundedRectangle(cornerRadius: size * 0.225, style: .continuous))
+            }
             .overlay {
                 ZStack {
                     // Ring centrelines and widths measured from AppIcon.png (1024 px).

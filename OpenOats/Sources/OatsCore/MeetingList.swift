@@ -8,6 +8,7 @@ public struct MeetingEntry: Identifiable, Sendable, Equatable {
     public let id: String
     public var title: String
     public var date: Date
+    public var hasStartTime = true
     public var duration: TimeInterval?
     public var state: State
     public var folder: MeetingFolder?
@@ -47,7 +48,7 @@ extension MeetingStore {
             let mtime = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
             entries.append(MeetingEntry(
                 id: url.path, title: header.title ?? url.deletingPathExtension().lastPathComponent,
-                date: header.date ?? mtime ?? .distantPast, duration: header.minutes.map { Double($0) * 60 },
+                date: header.date ?? mtime ?? .distantPast, hasStartTime: header.date != nil, duration: header.minutes.map { Double($0) * 60 },
                 state: .done, meetingFile: url, typeID: header.typeID))
         }
         return entries.sorted { $0.date > $1.date }

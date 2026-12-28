@@ -73,6 +73,7 @@ private extension PreferenceGroup where Header == Text, Footer == EmptyView {
 struct GeneralTab: View {
     @ObservedObject var model: SettingsModel
 
+    @AppStorage(PostCallEmail.enabledKey) private var emailActions = false
     @AppStorage("appearance.sync") private var syncAppearance = true
     @AppStorage("appearance.dark") private var darkAppearance = false
 
@@ -100,6 +101,11 @@ struct GeneralTab: View {
             }
             .onChange(of: syncAppearance) { AppAppearance.apply() }
             .onChange(of: darkAppearance) { AppAppearance.apply() }
+            PreferenceGroup {
+                Toggle("Email me action items after each recording", isOn: $emailActions)
+            } header: { Text("Post-call email") } footer: {
+                Text("Apple Mail sends open tasks once the notes are ready. Delivery goes to each of your accounts identified on the matching calendar invitation.")
+            }
             LabeledContent("Notes folder") {
                 HStack {
                     Text(model.settings.notesFolder.lastPathComponent).lineLimit(1).help(model.settings.notesFolder.path(percentEncoded:false))
@@ -164,7 +170,9 @@ struct AITab: View {
         VStack(alignment: .leading, spacing: 18) {
             BackendSection(
                 title: "Notes backend", offName: "None", presets: Preset<NotesBackendType>.all,
-                footer: "None: the Meeting file has the Transcript only. A cloud Preset sends the Transcript to its server.",
+                footer: model.usesGemini
+                    ? "Gemini receives transcript text for notes, summaries and drafts. Ask OpenOats sends your question, recent conversation and matching meeting excerpts to Gemini."
+                    : "None saves the transcript only. A cloud provider receives the transcript for notes.",
                 choice: model.choice(\.notes, presets: Preset<NotesBackendType>.all, off: .none, custom: .openAICompatible),
                 config: $model.settings.notes, key: model.apiKey(\.notes), status: model.notesTest, test: model.testNotes
             )

@@ -260,3 +260,13 @@ final class SetupLog: @unchecked Sendable {
     var setups: [BackendSetup<NotesBackendType>] { lock.withLock { _setups } }
     func add(_ setup: BackendSetup<NotesBackendType>) { lock.withLock { _setups.append(setup) } }
 }
+
+@Test func simplifiedProsePreservesInstructions() async throws {
+    for prompt in [NotesWriter.defaultPrompt, "Keep my template.", NotesWriter.answerStyle] {
+        let model = ScriptedNotes { _, _ in "We approved the plan." }
+        _ = try await NotesWriter.write("Test", transcript: true, system: prompt, model)
+        let system = try #require(model.requests.first?.system)
+        #expect(system.hasPrefix(prompt))
+        #expect(system.components(separatedBy: NotesWriter.proseStyle).count == 2)
+    }
+}

@@ -1,4 +1,6 @@
 import SwiftUI
+import Contacts
+import UserNotifications
 
 /// The one onboarding screen, shown at launch until the recording-consent acknowledgement is stored.
 struct OnboardingView: View {
@@ -12,28 +14,41 @@ struct OnboardingView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             OatMark(size: 44).padding(.bottom, Theme.s4)
-            Text("Welcome to OpenOats").font(Theme.display).foregroundStyle(Theme.ink).accessibilityAddTraits(.isHeader)
-            Text("OpenOats records your meetings and writes a Meeting file to your notes folder. By default everything stays on this Mac.")
+            Text("Workspace access").font(Theme.display).foregroundStyle(Theme.ink).accessibilityAddTraits(.isHeader)
+            Text("Allow each service to open your workspace. macOS will ask you to confirm access.")
                 .font(Theme.ui).foregroundStyle(Theme.ink2).lineSpacing(3).fixedSize(horizontal: false, vertical: true)
                 .padding(.top, Theme.s2).padding(.bottom, Theme.s5)
             VStack(spacing: 0) {
                 step(1, "Microphone", model.mic == .denied ? "Allow OpenOats in System Settings › Privacy & Security › Microphone." : "Records You, on the Mic track.",
-                     done: model.mic == .authorized, button: "Allow", action: model.requestMic)
+                     done: model.mic == .authorized, button: "Allow", action: { if model.mic == .denied { privacy("Microphone") } else { model.requestMic() } })
                 Theme.line.frame(height: 1).padding(.leading, 56)
                 step(2, "System audio", model.systemAudio.flatMap { $0.isEmpty ? nil : $0 } ?? "Records Them, from your meeting app, on the System track.",
-                     done: model.systemAudio == "", button: model.systemAudio == nil ? "Allow" : "Try Again", action: model.requestSystemAudio)
+                     done: model.systemAudio == "", button: model.testingAudio ? "Checking…" : "Check access", action: model.requestSystemAudio)
                 Theme.line.frame(height: 1).padding(.leading, 56)
-                step(3, "Notes folder", model.settings.notesFolder.path(percentEncoded: false), done: false, button: "Choose…",
+                step(3, "Notes folder", model.settings.notesFolder.path(percentEncoded: false), done: model.notesWritable, button: "Choose…",
                      action: model.chooseNotesFolder)
                 Theme.line.frame(height: 1).padding(.leading, 56)
-                step(4, "Calendar (optional)", model.calendarDenied ? "Allow OpenOats in System Settings › Privacy & Security › Calendars."
+                step(4, "Calendar", model.calendarDenied ? "Allow OpenOats in System Settings › Privacy & Security › Calendars."
                         : "Names each Meeting after the calendar event it happened in.",
-                     done: model.settings.titleFromCalendar == true && model.calendarAllowed, button: model.calendarDenied ? "Open Settings" : "Allow") {
-                    if model.calendarDenied { NSWorkspace.shared.open(CalendarTitles.privacySettings) } else { model.setCalendarTitles(true) }
+                     done: model.calendarAllowed, button: model.calendarDenied ? "Open Settings" : "Allow") {
+                    if model.calendarDenied { NSWorkspace.shared.open(CalendarTitles.privacySettings) } else { Task { _ = await CalendarTitles.requestAccess(); model.refreshCalendarAccess() } }
                 }
-            }
-            .background(RoundedRectangle(cornerRadius: Theme.r3, style: .continuous).fill(Theme.sidebar))
-            .overlay(RoundedRectangle(cornerRadius: Theme.r3, style: .continuous).strokeBorder(Theme.line, lineWidth: 1))
+                Divider()
+                step(5, "Contacts", "Shows participant names and photos.", done: model.contactsAllowed, button: "Allow") {
+                    if model.contacts == .denied { privacy("Contacts") }
+                    else { Task { _ = try? await CNContactStore().requestAccess(for: .contacts); model.refreshCalendarAccess() } }
+                }
+                Divider()
+                step(6, "Apple Mail", model.mailError.isEmpty ? "Finds messages related to a meeting." : model.mailError, done: model.mailAllowed, button: "Connect") {
+                    model.requestMail()
+                    if !model.mailAllowed { privacy("Automation") }
+                }
+                Divider()
+                step(7, "Notifications", "Shows recording prompts and processing updates.", done: model.alerts == .authorized, button: "Allow") {
+                    if model.alerts == .denied { NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension")!) }
+                    else { Task { _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]); model.refreshCalendarAccess() } }
+                }
+            }.calendarGlass(radius: 18)
             Toggle(isOn: $consent.animation(Theme.snappy)) {
                 Text("I'll tell people when I record them, as the law where I live requires.")
                     .font(Theme.ui).foregroundStyle(Theme.ink).fixedSize(horizontal: false, vertical: true)
@@ -48,13 +63,13 @@ struct OnboardingView: View {
                     Text(status).font(Theme.meta).foregroundStyle(Theme.ink2).transition(.opacity)
                 }
                 Spacer()
-                Button("Done") {
+                Button("Open workspace") {
                     app.onboarded = true
-                    dismissWindow(id: Self.windowID)
+                    AppActions.openMainWindow()
                 }
                 .buttonStyle(PillButtonStyle())
                 .keyboardShortcut(.defaultAction)
-                .disabled(!consent)
+                .disabled(!consent || !model.ready)
             }
             .padding(.top, Theme.s6)
             .animation(Theme.gentle, value: app.modelDownload)
@@ -67,10 +82,13 @@ struct OnboardingView: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in model.refreshCalendarAccess() }
         .onAppear {
             model.refreshCalendarAccess()
+            consent = app.onboarded
             app.downloadModel()
             withAnimation(Theme.gentle) { appeared = true }
         }
     }
+
+    private func privacy(_ pane: String) { NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_" + pane)!) }
 
     private func step(_ n: Int, _ title: String, _ detail: String, done: Bool, button: String, action: @escaping () -> Void) -> some View {
         HStack(spacing: Theme.s4) {

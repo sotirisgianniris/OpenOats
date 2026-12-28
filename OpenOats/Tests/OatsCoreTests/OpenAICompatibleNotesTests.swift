@@ -75,6 +75,50 @@ import Testing
         #expect(sent["think"] as? Bool == false)
     }
 
+    @Test func structuredLocalNotesRenderOwnershipAndOmitEmptySections() async throws {
+        let stub = StubHTTP { _, _ in
+            let content = #"{"title":"Pilot","summary":"A pilot was approved.","decisions":[],"actions":[{"task":"Send the order","owner":"You","due":"2026-12-11","evidence":"send the order"}],"questions":[{"question":"Pay whom?","evidence":"unknown transaction"}]}"#
+            return (200, [:], try JSONSerialization.data(withJSONObject: ["message": ["content": content], "done": true]))
+        }
+        let text = try await backend(stub, address: "http://\(stub.host):11434", model: "qwen3.5:9b")
+            .complete(system: NotesWriter.defaultPrompt, user: "You: I'll send the order on 2026-12-11.")
+        #expect(text == "## Summary\n\nA pilot was approved.\n\n## Action Items\n\n- [ ] Send the order [owner:: You] [due:: 2026-12-11]")
+        let request = try #require(stub.requests.first)
+        #expect((body(request)["format"] as? [String: Any])?["type"] as? String == "object")
+    }
+
+    @Test func retainsSpokenDeadlineWhenTheTaskParaphraseOmitsIt() async throws {
+        let stub = StubHTTP { _, _ in
+            let content = #"{"title":"Follow-up","summary":"A draft is due.","decisions":[],"actions":[{"task":"Draft the email","owner":"Them","due":"","evidence":"draft that email"}],"questions":[]}"#
+            return (200, [:], try JSONSerialization.data(withJSONObject: ["message": ["content": content]]))
+        }
+        let notes = try await backend(stub, address: "http://\(stub.host):11434", model: "qwen3.5:9b")
+            .complete(system: NotesWriter.defaultPrompt, user: "Them: I'll draft that email by Thursday.")
+        #expect(notes.contains("- [ ] Draft the email (by Thursday) [owner:: Them]"))
+    }
+
+    @Test func longLocalNotesKeepOnlyDetailsWithQuotesFromTheirOwnPassage() async throws {
+        let stub = StubHTTP { request, _ in
+            let messages = (try JSONSerialization.jsonObject(with: request.httpBody ?? Data()) as? [String: Any])?["messages"] as? [[String: String]]
+            let extracting = messages?.first?["content"]?.hasPrefix("Read this passage") == true
+            if messages?.first?["content"]?.hasPrefix("Edit provisional") == true {
+                let draft = messages?.last?["content"] ?? ""
+                #expect(draft.contains("Pilot cap was 50. — “approved 50 pilot seats”"))
+                #expect(!draft.contains("Annual contract signed."))
+            }
+            let hasApproval = messages?.last?["content"]?.contains("Finance approved 50 pilot seats.") == true
+            let content = extracting && !hasApproval ? #"{"details":[]}"# : extracting
+                ? #"{"details":[{"fact":"Pilot cap was 50.","evidence":"approved 50 pilot seats"},{"fact":"Annual contract signed.","evidence":"we signed today"}]}"#
+                : #"{"title":"Pilot","summary":"Pilot reviewed.","discussion":["Pilot cap was 50."],"decisions":[],"actions":[],"questions":[]}"#
+            return (200, [:], try JSONSerialization.data(withJSONObject: ["message": ["content": content], "done": true]))
+        }
+        let source = "Finance approved 50 pilot seats.\n" + String(repeating: "Checking the connection.\n", count: 260)
+        let notes = try await backend(stub, address: "http://\(stub.host):11434", model: "qwen3.5:9b")
+            .complete(system: NotesWriter.defaultPrompt, user: source)
+        #expect(notes.contains("## Discussion\n\n- Pilot cap was 50."))
+        #expect(!notes.contains("Annual contract signed."))
+    }
+
     @Test func dropsALeadingThinkBlock() async throws {
         let stub = StubHTTP { _, _ in Self.reply(["content": "<think>\nLet me see.\n</think>\n\nTitle: Sync\n\nNotes."]) }
         #expect(try await backend(stub).complete(system: "s", user: "u") == "Title: Sync\n\nNotes.")

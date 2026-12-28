@@ -1,4 +1,3 @@
-import Charts
 import OatsCore
 import SwiftUI
 
@@ -38,7 +37,7 @@ struct WeeklyMeetingHours: View {
                 HStack {
                     Text("Meeting hours").font(Theme.heading)
                     Spacer()
-                    Text("Scheduled · Calendar").font(Theme.meta).foregroundStyle(Theme.ink2)
+                    Text(week.tracked == 1 ? "1 meeting" : "\(week.tracked) meetings").font(Theme.meta).foregroundStyle(Theme.ink2)
                 }
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text(Duration.seconds(week.seconds).formatted(.units(allowed: [.hours, .minutes], width: .abbreviated)))
@@ -46,55 +45,42 @@ struct WeeklyMeetingHours: View {
                     Text(week.id == current.id ? "this week" : "week of " + week.start.formatted(.dateTime.month(.abbreviated).day()))
                         .font(Theme.ui).foregroundStyle(Theme.ink2)
                 }
-                Chart(Array(weeks.enumerated()), id: \.element.id) { index, bucket in
-                    if bucket.id == current.id {
-                        RuleMark(x: .value("Current week", index))
-                            .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 3]))
-                            .foregroundStyle(Theme.accent.opacity(0.7))
-                    }
-                    BarMark(x: .value("Week", index), y: .value("Hours", bucket.seconds / 3600), width: .ratio(0.55))
-                        .cornerRadius(3)
-                        .foregroundStyle(bucket.id == week.id ? Theme.accent : Theme.accent.opacity(0.55))
+                let peak = max(3600, weeks.map(\.seconds).max() ?? 0)
+                HStack(alignment: .bottom, spacing: 2) {
+                    ForEach(weeks) { bucket in
+                        let isSelected = bucket.id == week.id
+                        let duration = Duration.seconds(bucket.seconds).formatted(.units(allowed: [.hours, .minutes]))
+                        Button { selected = bucket.start } label: {
+                            VStack(spacing: 6) {
+                                RoundedRectangle(cornerRadius: 3)
+                                    .fill(isSelected ? Theme.accent : Theme.ink3)
+                                    .frame(maxWidth: 16).frame(height: bucket.seconds > 0 ? max(3, 54 * bucket.seconds / peak) : 1)
+                                    .frame(height: 54, alignment: .bottom)
+                                Text(bucket.id == current.id ? "Now" : bucket.start.formatted(.dateTime.day()))
+                                    .font(Theme.caption).lineLimit(1)
+                                    .foregroundStyle(isSelected ? Theme.ink : Theme.ink2)
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 6)
+                            .background(isSelected ? Theme.raised : .clear, in: RoundedRectangle(cornerRadius: 6))
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
                         .accessibilityLabel("Week of " + bucket.start.formatted(date: .abbreviated, time: .omitted))
-                        .accessibilityValue(Duration.seconds(bucket.seconds).formatted(.units(allowed: [.hours, .minutes])))
-                }
-                .chartXScale(domain: -0.5...8.5)
-                .chartYScale(domain: 0...max(1, ceil((weeks.map(\.seconds).max() ?? 0) / 3600)))
-                .chartYAxis { AxisMarks(position: .leading, values: .automatic(desiredCount: 3)) }
-                .chartXAxis {
-                    AxisMarks(values: Array(weeks.indices)) { value in
-                        if let index = value.as(Int.self), weeks.indices.contains(index) {
-                            AxisValueLabel {
-                                if index == 4 { Text("This week").foregroundStyle(Theme.accent) }
-                                else { Text(weeks[index].start, format: .dateTime.month(.abbreviated).day()) }
-                            }
-                        }
+                        .accessibilityValue(duration)
+                        .accessibilityAddTraits(isSelected ? .isSelected : [])
+                        .help(duration)
                     }
                 }
-                .chartOverlay { proxy in
-                    GeometryReader { geometry in
-                        if let frame = proxy.plotFrame {
-                            let plot = geometry[frame]
-                            HStack(spacing: 0) {
-                                ForEach(weeks) { bucket in
-                                    Button { selected = bucket.start } label: {
-                                        Rectangle().fill(Color.clear).contentShape(Rectangle())
-                                    }
-                                    .buttonStyle(.plain)
-                                    .accessibilityLabel("Select week of " + bucket.start.formatted(date: .abbreviated, time: .omitted))
-                                    .help(bucket.start.formatted(date: .abbreviated, time: .omitted) + " · " +
-                                        Duration.seconds(bucket.seconds).formatted(.units(allowed: [.hours, .minutes])))
-                                }
-                            }
-                            .frame(width: plot.width, height: geometry.size.height)
-                            .offset(x: plot.minX)
-                        }
+            }.padding(12).background {
+                ZStack {
+                    Theme.sidebar
+                    LinearGradient(colors: [Theme.accent.opacity(0.09), .clear], startPoint: .topTrailing, endPoint: .bottomLeading)
+                    Canvas { context, size in
+                        SurfaceGrain.draw(in: context, size: size, color: Theme.ink.opacity(0.10))
                     }
-                }
-                .frame(height: 110)
-                Text(week.tracked == 1 ? "1 scheduled meeting" : "\(week.tracked) scheduled meetings")
-                    .font(Theme.meta).foregroundStyle(Theme.ink2)
-            }.padding(16).background(Theme.sidebar, in: RoundedRectangle(cornerRadius: 10))
+                }.clipShape(RoundedRectangle(cornerRadius: 10)).allowsHitTesting(false)
+            }
                 .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.line).allowsHitTesting(false) }
         }
     }

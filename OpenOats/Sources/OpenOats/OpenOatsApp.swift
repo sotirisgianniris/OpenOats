@@ -6,6 +6,7 @@ import UserNotifications
 @main
 struct OpenOatsApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
+    @StateObject private var access = SettingsModel.shared
     @StateObject private var model = AppModel.shared
 
     init() {
@@ -15,24 +16,28 @@ struct OpenOatsApp: App {
 
     var body: some Scene {
         MenuBarExtra {
-            MenuView(model: model)
+            if model.onboarded { MenuView(model: model) }
+            else if model.recorder != nil { Button("Stop recording") { model.stop() }.padding() }
+            else { Button("Open access setup") { AppActions.openMainWindow() }.padding() }
         } label: {
             MenuBarLabel(recording: model.recorder != nil)
         }
         .menuBarExtraStyle(.window)
         Window("OpenOats", id: AppActions.mainWindowID) {
-            MeetingsWindow(model: model)
+            Group {
+                if model.onboarded { MeetingsWindow(model: model) }
+                else { ScrollView { OnboardingView(model: access).padding(40) }.frame(maxWidth: .infinity, maxHeight: .infinity).background(Theme.canvas) }
+            }.onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in access.refreshCalendarAccess() }
         }
         .windowStyle(.hiddenTitleBar)
+        .windowResizability(.contentMinSize)
         .defaultSize(width: 1100, height: 760)
         .commands {
             CommandGroup(replacing: .appSettings) {
                 Button("Settings…") { AppActions.openSettings() }.keyboardShortcut(",", modifiers: .command)
             }
         }
-        Window("Welcome to OpenOats", id: OnboardingView.windowID) { OnboardingView(model: .shared) }
-            .windowStyle(.hiddenTitleBar)
-            .windowResizability(.contentSize)
+
     }
 }
 
@@ -64,7 +69,7 @@ struct MenuBarLabel: View {
                 }
                 if !AppModel.shared.onboarded {
                     Dock.show()
-                    openWindow(id: OnboardingView.windowID)
+                    openWindow(id: AppActions.mainWindowID)
                 }
             }
     }
@@ -101,7 +106,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         signal(SIGPIPE, SIG_IGN) // writing keys to a Processing child that already exited
         if Bundle.main.bundleIdentifier != nil {
             UNUserNotificationCenter.current().delegate = self
-            UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
+
             CallPrompt.register()
         }
         AppModel.shared.launch()

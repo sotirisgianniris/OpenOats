@@ -1,4 +1,5 @@
 import AppKit
+import AVFoundation
 import OatsCapture
 import OatsCore
 import UniformTypeIdentifiers
@@ -40,7 +41,7 @@ final class AppModel: ObservableObject {
 
     var onboarded: Bool {
         get { settings.consentAcknowledged }
-        set { settings.consentAcknowledged = newValue }
+        set { objectWillChange.send(); settings.consentAcknowledged = newValue }
     }
 
     /// Migration, then recovery of Interrupted meetings, then the queue.
@@ -51,6 +52,9 @@ final class AppModel: ObservableObject {
             Notifier.post(meeting.message, "Its Meeting file will be marked as interrupted.", meeting: meeting.folder.id)
         }
         Task {
+            for folder in store.list() where FileManager.default.fileExists(atPath: folder.url.appendingPathComponent("action-email.pending").path) {
+                await deliverActionEmail(folder)
+            }
             await processing.resumePending()
             refreshQueue()
         }
@@ -134,13 +138,32 @@ final class AppModel: ObservableObject {
     func toggleRecording() { recorder == nil ? start() : stop() }
 
     func start() {
+        guard onboarded else { AppActions.openMainWindow(); return }
         guard recorder == nil else { return }
+        let access = SettingsModel.shared
+        guard access.notesWritable else {
+            Notifier.post("Couldn't start recording", "Choose a writable notes folder in OpenOats Settings.")
+            return
+        }
+        // The UI smoke suite uses a test tone in place of both live audio sources.
+        let fakeCapture = ProcessInfo.processInfo.environment["OATS_FAKE_CAPTURE"] == "1"
+        if !fakeCapture {
+            let microphone = AVCaptureDevice.authorizationStatus(for: .audio)
+            guard microphone == .authorized else {
+                if microphone == .notDetermined { access.requestMic() }
+                else { Notifier.post("Microphone access required", "Allow OpenOats in System Settings to record.") }
+                return
+            }
+        }
         do {
-            // `OATS_FAKE_CAPTURE=1` (UI smoke suite): a test tone instead of the mic and system audio.
-            let source: any CaptureSource = ProcessInfo.processInfo.environment["OATS_FAKE_CAPTURE"] == "1" ? ToneSource()
+            let source: any CaptureSource = fakeCapture ? ToneSource()
                 : LiveCapture { problem in Task { @MainActor in Notifier.post("Recording problem", "\(problem)") } }
             recorder = try Recorder.start(store: store, source: source, language: settings.load().meetingLanguage,
                                           onEvent: { event in Task { @MainActor in AppModel.shared.handle(event) } })
+            if let folder = recorder?.folder {
+                do { try PostCallEmail.prepare(folder) }
+                catch { Notifier.post("Action item email could not be scheduled", error.localizedDescription, meeting: folder.id) }
+            }
             startedAt = Date()
             CallPrompt.withdraw(calls)
         } catch {
@@ -250,6 +273,7 @@ final class AppModel: ObservableObject {
         processingID = nil
         guard !quitting else { return }
         if let launchError { fail(folder, "Couldn't start Processing: \(launchError.localizedDescription)") } else {
+            await deliverActionEmail(folder)
             do { try await applyLibraryType(folder, savedType: savedType) }
             catch { Notifier.post("Meeting type could not be saved", error.localizedDescription, meeting: folder.id) }
             finished(folder)
@@ -316,6 +340,11 @@ final class AppModel: ObservableObject {
         }
         modelDownload = "Downloading the transcription model in the background…"
         do { try process.run() } catch { modelDownload = nil }
+    }
+
+    private func deliverActionEmail(_ folder: MeetingFolder) async {
+        do { try await PostCallEmail.deliver(folder) }
+        catch { Notifier.post("Check Mail for your action items", error.localizedDescription, meeting: folder.id) }
     }
 
     private func finished(_ folder: MeetingFolder) {
