@@ -4,25 +4,140 @@ import SwiftUI
 /// The rendered Meeting file: Notes as an editorial page, then the Transcript as timed You/Them turns.
 /// Frontmatter is dropped; the H1 is dropped when the header already shows it.
 struct MeetingFileView: View {
-    enum Marker: Hashable { case bullet, number(String), task(Bool) }
+    enum Marker: Hashable { case bullet, number(String), task(Bool, NotionActionID?) }
     enum Block: Hashable {
         case heading(Int, String), item(Int, Marker, String, [String]), quote(String), code(String), paragraph(String), rule
         case transcript, turn(String, String?, String, continued: Bool)
     }
 
-    let blocks: [Block]
+    private struct LinkRequest: Identifiable {
+        let action: NotionActionID
+        let title: String
+        var id: String { action.item }
+    }
 
-    init(markdown: String, title: String) {
-        blocks = Self.parse(markdown).filter { $0 != .heading(1, title) }
+    let blocks: [Block]
+    private let meetingKey: String
+    @ObservedObject private var connection = NotionTaskConnection.shared
+    @State private var links: [String: NotionTask] = [:]
+    @State private var loading = false
+    @State private var loaded = false
+    @State private var saving = false
+    @State private var error: String?
+    @State private var linkRequest: LinkRequest?
+
+    init(markdown: String, title: String, source: String) {
+        let key = NotionActionID.meetingKey(source)
+        meetingKey = key
+        blocks = Self.parse(markdown, meetingKey: key).filter { $0 != .heading(1, title) }
     }
 
     var body: some View {
         LazyVStack(alignment: .leading, spacing: 0) {
+            if let error {
+                HStack {
+                    Text(error).font(Theme.meta).foregroundStyle(Theme.attention)
+                    Button("Refresh Notion") { Task { await refresh() } }.disabled(loading || saving)
+                }
+                .padding(.bottom, Theme.s3)
+            }
             ForEach(Array(blocks.enumerated()), id: \.offset) { i, block in
                 view(block, first: i == 0)
             }
         }
         .textSelection(.enabled)
+        .task(id: connection.client.map(ObjectIdentifier.init)) { await refresh() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            guard connection.client != nil, !loading, !saving, linkRequest == nil else { return }
+            Task { await refresh() }
+        }
+        .sheet(item: $linkRequest) { request in
+            if let client = connection.client {
+                NotionActionLinkSheet(title: request.title, client: client) { preview in
+                    let linked = try await client.setLink(request.action, to: preview, linked: true)
+                    links[request.id] = linked
+                }
+            }
+        }
+    }
+
+    private func refresh() async {
+        links = [:]
+        loaded = false
+        loading = false
+        error = nil
+        guard let client = connection.client,
+              blocks.contains(where: {
+                  if case .item(_, .task(_, .some), _, _) = $0 { return true }
+                  return false
+              }) else { return }
+        loading = true
+        defer { if connection.client === client { loading = false } }
+        do {
+            let current = try await client.links(meeting: meetingKey)
+            guard !Task.isCancelled, connection.client === client else { return }
+            links = current
+            loaded = true
+        } catch {
+            if !Task.isCancelled, connection.client === client { self.error = error.localizedDescription }
+        }
+    }
+
+    @ViewBuilder private func checkbox(_ original: Bool, action: NotionActionID?, text: String) -> some View {
+        if let action {
+            let linked = links[action.item]
+            let done = linked?.done ?? (connection.client == nil || loaded ? original : false)
+            Button {
+                if let linked { update(action, task: linked, unlink: false) }
+                else if connection.client != nil { linkRequest = LinkRequest(action: action, title: text) }
+                else { AppModel.shared.settingsDestination = "Connections" }
+            } label: {
+                taskIcon(done)
+                    .padding(4).contentShape(Rectangle()).padding(-4)
+            }
+            .buttonStyle(.plain)
+            .disabled(loading || saving || (connection.client != nil && !loaded))
+            .accessibilityLabel(linked == nil ? "Link to a Notion task: " + text
+                                 : (done ? "Reopen: " : "Complete: ") + text)
+            .accessibilityValue(linked?.status ?? "")
+            .help(linked == nil ? "Link a Notion task" : (done ? "Reopen in Notion" : "Mark complete in Notion"))
+            .contextMenu {
+                if let linked {
+                    Link("Open in Notion", destination: linked.url)
+                    Button("Refresh Notion") { Task { await refresh() } }.disabled(loading || saving)
+                    Button("Unlink Notion task") { update(action, task: linked, unlink: true) }.disabled(loading || saving)
+                }
+            }
+        } else {
+            taskIcon(original)
+        }
+    }
+
+    private func taskIcon(_ done: Bool) -> some View {
+        Image(systemName: done ? "checkmark.square.fill" : "square").font(Theme.ui)
+            .foregroundStyle(done ? Theme.accent : Theme.ink3).frame(width: 12)
+            .accessibilityLabel(done ? "Done" : "To do")
+    }
+
+    private func update(_ action: NotionActionID, task: NotionTask, unlink: Bool) {
+        guard let client = connection.client, !saving else { return }
+        saving = true
+        error = nil
+        Task {
+            defer { saving = false }
+            do {
+                if unlink {
+                    _ = try await client.setLink(action, to: task, linked: false)
+                    links.removeValue(forKey: action.item)
+                } else {
+                    links[action.item] = try await client.complete(action, task: task, done: !task.done)
+                }
+            } catch {
+                links = [:]
+                loaded = false
+                self.error = error.localizedDescription
+            }
+        }
     }
 
     @ViewBuilder private func view(_ block: Block, first: Bool) -> some View {
@@ -38,10 +153,8 @@ struct MeetingFileView: View {
                 switch marker {
                 case .bullet: Text("•").foregroundStyle(Theme.ink3).frame(width: 12)
                 case let .number(n): Text(n).monospacedDigit().foregroundStyle(Theme.ink2).frame(minWidth: 12, alignment: .trailing)
-                case let .task(done):
-                    Image(systemName: done ? "checkmark.square.fill" : "square").font(Theme.ui)
-                        .foregroundStyle(done ? Theme.accent : Theme.ink3).frame(width: 12)
-                        .accessibilityLabel(done ? "Done" : "To do")
+                case let .task(done, action):
+                    checkbox(done, action: action, text: text)
                 }
                 VStack(alignment: .leading, spacing: Theme.s1 + 2) {
                     Text(ReadingProse.format(text)).foregroundStyle(Theme.ink).lineSpacing(5)
@@ -109,11 +222,14 @@ struct MeetingFileView: View {
         (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(text)
     }
 
-    static func parse(_ markdown: String) -> [Block] {
+    static func parse(_ markdown: String, meetingKey: String) -> [Block] {
         var blocks: [Block] = []
         var paragraph: [String] = []
         var code: [String]?
         var inTranscript = false
+        var sawTranscript = false
+        var inActions = false
+        var occurrences: [String: Int] = [:]
         var lastSpeaker: String?
         func flush() {
             if !paragraph.isEmpty { blocks.append(.paragraph(paragraph.joined(separator: " "))) }
@@ -137,6 +253,8 @@ struct MeetingFileView: View {
                 flush()
                 let level = trimmed.distance(from: trimmed.startIndex, to: hashes), text = String(trimmed[hashes...].dropFirst())
                 inTranscript = level == 2 && text == "Transcript"
+                sawTranscript = sawTranscript || inTranscript
+                inActions = !sawTranscript && MeetingActions.isActionHeading(text)
                 lastSpeaker = nil
                 blocks.append(inTranscript ? .transcript : .heading(level, text))
             } else if trimmed == "---" || trimmed == "***" {
@@ -145,7 +263,14 @@ struct MeetingFileView: View {
             } else if let m = trimmed.wholeMatch(of: /(?:[-*+]|(\d+\.)) (?:\[([ xX])\] )?(.*)/) {
                 flush()
                 let depth = (line.count - line.drop { $0 == " " || $0 == "\t" }.count) / 2
-                let marker: Marker = m.2.map { .task($0 != " ") } ?? m.1.map { .number(String($0)) } ?? .bullet
+                var action: NotionActionID?
+                if m.2 != nil, inActions {
+                    let content = String(m.3).split(whereSeparator: \.isWhitespace).joined(separator: " ")
+                    let occurrence = occurrences[content, default: 0]
+                    occurrences[content] = occurrence + 1
+                    action = NotionActionID(meeting: meetingKey, text: content, occurrence: occurrence)
+                }
+                let marker: Marker = m.2.map { .task($0 != " ", action) } ?? m.1.map { .number(String($0)) } ?? .bullet
                 // Dataview fields (`[owner:: You]`) become chips.
                 var text = String(m.3), fields: [String] = []
                 for f in text.matches(of: /\s*\[(\w+):: ([^\]]+)\]/).reversed() {

@@ -154,7 +154,8 @@ struct WorkspaceConnections: View {
                     }.disabled(pending != nil || (!enabled.contains(service) && googleConfig.isEmpty))
                 }
             }
-            Text(status).font(Theme.meta).textSelection(.enabled)
+            if !status.isEmpty { Text(status).font(Theme.meta).textSelection(.enabled) }
+            NotionTaskConnectionSettings()
         }
     }
 }

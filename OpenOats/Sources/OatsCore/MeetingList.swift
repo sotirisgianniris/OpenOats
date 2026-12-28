@@ -113,6 +113,10 @@ public enum Frontmatter {
         return lines[(fields.upperBound + 1)...].joined(separator: "\n")
     }
 
+    public static func sourceMeetingID(_ markdown: String) -> String? {
+        fields(markdown.components(separatedBy: "\n"))?["x_openoats_meeting"].map(MeetingFileHeader.unquote)
+    }
+
     /// Top-level `key: value` fields (list items and nested lines skipped).
     static func fields(_ lines: [String]) -> [String: String]? {
         guard let range = fieldLines(lines) else { return nil }

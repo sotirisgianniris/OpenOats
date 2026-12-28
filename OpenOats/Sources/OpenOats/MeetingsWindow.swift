@@ -611,7 +611,7 @@ struct MeetingDetail<Actions: View>: View {
                 if showsCalendarTip { calendarTip.padding(.bottom, Theme.s5).transition(.opacity) }
                 banner
                 if let file {
-                    file.transition(.opacity)
+                    file.id(entry.id).transition(.opacity)
                 } else {
                     placeholder.frame(maxWidth: .infinity).padding(.top, Theme.s7).transition(.opacity)
                 }
@@ -626,7 +626,10 @@ struct MeetingDetail<Actions: View>: View {
         .animation(Theme.gentle, value: entry.state)
         .animation(Theme.gentle, value: file == nil)
         .task(id: entry) {
-            file = entry.meetingFile.flatMap { try? String(contentsOf: $0, encoding: .utf8) }.map { MeetingFileView(markdown: $0, title: entry.title) }
+            file = entry.meetingFile.flatMap { try? String(contentsOf: $0, encoding: .utf8) }.map { markdown in
+                let source = entry.folder?.id ?? Frontmatter.sourceMeetingID(markdown) ?? entry.id
+                return MeetingFileView(markdown: markdown, title: entry.title, source: source)
+            }
         }
         .onChange(of: renaming, initial: true) { _, on in
             guard on else { return }

@@ -1,6 +1,11 @@
 import Foundation
 
 public enum MeetingActions {
+    public static func isActionHeading(_ heading: String) -> Bool {
+        let name = heading.trimmingCharacters(in: CharacterSet(charactersIn: "#* :")).lowercased()
+        return ["action items", "next steps", "follow-ups", "tasks", "action points"].contains(name)
+    }
+
     public static func openLines(in markdown: String) -> [String] {
         var active = false
         var results: [String] = []
@@ -9,7 +14,7 @@ public enum MeetingActions {
             if line.hasPrefix("#") {
                 let name = line.trimmingCharacters(in: CharacterSet(charactersIn: "#* :")).lowercased()
                 if name == "transcript" { break }
-                active = ["action items", "next steps", "follow-ups", "tasks", "action points"].contains(name)
+                active = isActionHeading(name)
             } else if active, let match = line.firstMatch(of: /^[-*+]\s+\[ \]\s+(.+)$/) {
                 results.append("- [ ] " + String(match.1))
             }
