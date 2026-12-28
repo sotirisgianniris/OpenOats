@@ -35,7 +35,7 @@ final class NotionTaskConnection: ObservableObject {
     func connect(_ input: String) async throws {
         let token = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !token.isEmpty, !token.contains(where: \.isWhitespace)
-        else { throw NotionTaskError("Enter the internal connection token from Notion.") }
+        else { throw NotionTaskError("Enter a Notion API token.") }
         let candidate = try NotionTasks(policy: policy(), token: token)
         try await candidate.verify()
         settings.secrets.setSecret(token, Self.tokenKey)
@@ -75,10 +75,10 @@ struct NotionTaskConnectionSettings: View {
                     Spacer()
                     Button("Choose Folder…", action: chooseFolder)
                 }.disabled(pending)
-                SecureField("Notion integration token", text: $token)
+                SecureField("Notion API token", text: $token)
                     .disabled(pending)
                 HStack {
-                    Link("Notion developer connections", destination: URL(string: "https://www.notion.so/profile/integrations")!)
+                    Link("Notion personal access tokens", destination: URL(string: "https://www.notion.so/developers/tokens")!)
                     Spacer()
                     if pending { ProgressView().controlSize(.small) }
                     Button("Connect", action: connect)

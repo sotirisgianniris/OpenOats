@@ -130,7 +130,7 @@ actor NotionTasks {
     }
 
     func verify() async throws {
-        let data = try await request("GET", "data_sources/" + policy.source.uuidString)
+        let data = try await request("GET", "data_sources/" + policy.source.uuidString.lowercased())
         let fields = data["properties"] as? [String: [String: Any]] ?? [:]
         let status = fields["Status"]?["status"] as? [String: Any]
         let options = status?["options"] as? [[String: Any]] ?? []
@@ -199,7 +199,7 @@ actor NotionTasks {
     private func update(expected: NotionTask, current: NotionTask, property: String, value: String,
                         patch: [String: Any], verified: (NotionTask) -> Bool) async throws -> NotionTask {
         try policy.authorize(expected: expected, current: current, property: property, value: value)
-        let path = "pages/" + current.id.uuidString
+        let path = "pages/" + current.id.uuidString.lowercased()
         _ = try await request("PATCH", path, ["properties": [property: patch]])
         let confirmed = try await page(current.id).task
         guard verified(confirmed) else { throw NotionTaskError("Could not verify the update in Notion. Refresh to check the task.") }
@@ -212,7 +212,7 @@ actor NotionTasks {
         repeat {
             var query: [String: Any] = ["filter": ["property": "Notes", "rich_text": ["contains": text]]]
             if let cursor { query["start_cursor"] = cursor }
-            let response = try await request("POST", "data_sources/" + policy.source.uuidString + "/query", query)
+            let response = try await request("POST", "data_sources/" + policy.source.uuidString.lowercased() + "/query", query)
             guard let rows = response["results"] as? [[String: Any]], let hasMore = response["has_more"] as? Bool
             else { throw NotionTaskError("Notion returned an invalid list of tasks.") }
             results += try rows.map { try decodePage($0).task }
@@ -225,7 +225,7 @@ actor NotionTasks {
     }
 
     private func page(_ id: UUID) async throws -> (task: NotionTask, notes: [[String: Any]]) {
-        let data = try await request("GET", "pages/" + id.uuidString)
+        let data = try await request("GET", "pages/" + id.uuidString.lowercased())
         let page = try decodePage(data)
         guard page.task.id == id else { throw NotionTaskError("Notion returned a different task.") }
         return page
@@ -268,7 +268,9 @@ actor NotionTasks {
             else { throw NotionTaskError("Notion returned an unexpected response.") }
             return document
         case 401: throw NotionTaskError("Notion rejected the integration token.")
-        case 403, 404: throw NotionTaskError("Give the integration access to the Tasks database and verify the task link.")
+        case 403, 404:
+            let resource = path.hasPrefix("data_sources/") ? "the configured Tasks database" : "this task"
+            throw NotionTaskError("Notion could not access " + resource + " (HTTP \(http.statusCode)). Check the token’s workspace and page access.")
         case 409: throw NotionTaskError("The Notion task changed during the update. Refresh before trying again.")
         case 429: throw NotionTaskError("Notion is busy. Try again shortly.")
         default: throw NotionTaskError("Notion request failed (HTTP \(http.statusCode)).")
